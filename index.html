@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STM32 智能小车控制台 V2.0</title>
+    <style>
+        :root {
+            --primary-color: #007bff;
+            --bg-color: #f4f4f9;
+            --panel-bg: #ffffff;
+        }
+        body { font-family: 'Segoe UI', sans-serif; background-color: var(--bg-color); text-align: center; padding: 20px; user-select: none; }
+        h1 { color: #333; margin-bottom: 10px; }
+        
+        /* 状态栏 */
+        .status-bar { margin: 10px auto 30px; padding: 10px; background: #e9ecef; border-radius: 8px; width: fit-content; min-width: 300px; display: inline-block; }
+        .connected { color: #28a745; font-weight: bold; }
+        .disconnected { color: #dc3545; font-weight: bold; }
+
+        /* 连接按钮 */
+        #connectBtn { padding: 10px 25px; background-color: var(--primary-color); color: white; border: none; border-radius: 20px; font-size: 16px; cursor: pointer; transition: 0.2s; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        #connectBtn:hover { transform: translateY(-2px); box-shadow: 0 6px 8px rgba(0,0,0,0.15); }
+        #connectBtn:disabled { background-color: #ccc; transform: none; box-shadow: none; }
+
+        /* 面板容器 */
+        .panel-container { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; max-width: 800px; margin: 0 auto; }
+        .panel { background: var(--panel-bg); padding: 20px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); flex: 1; min-width: 300px; }
+
+        h3 { border-bottom: 2px solid #eee; padding-bottom: 10px; margin-top: 0; color: #555; }
+
+        /* 模式按钮 */
+        .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .mode-btn { padding: 12px; border: none; border-radius: 8px; background-color: #6c757d; color: white; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        .mode-btn.active { background-color: #28a745; ring: 2px solid #146c2e; }
+        .mode-btn:active { transform: scale(0.95); }
+
+        /* 十字方向键 */
+        .control-pad { 
+            display: grid; 
+            grid-template-columns: 80px 80px 80px; 
+            gap: 10px; 
+            justify-content: center; 
+            margin-top: 10px;
+        }
+        .dir-btn { width: 80px; height: 80px; background-color: #ffc107; border: none; border-radius: 50%; font-size: 28px; cursor: pointer; box-shadow: 0 4px 0 #d39e00; transition: 0.1s; }
+        .dir-btn:active { transform: translateY(4px); box-shadow: 0 0 0 #d39e00; }
+        .stop-btn { background-color: #dc3545; color: white; box-shadow: 0 4px 0 #a71d2a; border-radius: 15px; }
+        .stop-btn:active { box-shadow: 0 0 0 #a71d2a; }
+
+        /* 新增：辅助功能按钮 */
+        .assist-btn {
+            margin-top: 20px;
+            padding: 15px;
+            width: 100%;
+            border: 2px solid #17a2b8;
+            background-color: #e3f2fd;
+            color: #17a2b8;
+            font-weight: bold;
+            border-radius: 10px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .assist-btn.on {
+            background-color: #17a2b8;
+            color: white;
+        }
+        .toggle-icon { font-size: 20px; }
+
+        .empty { visibility: hidden; }
+    </style>
+</head>
+<body>
+
+    <h1>🏎️ STM32 智能小车 V2.0</h1>
+    
+    <div class="status-bar">
+        状态: <span id="statusText" class="disconnected">未连接</span>
+    </div>
+    <br>
+    <button id="connectBtn" onclick="connectSerial()">📡 点击连接蓝牙 (9600)</button>
+
+    <div class="panel-container" style="margin-top: 30px;">
+        
+        <!-- 左侧：模式选择 -->
+        <div class="panel">
+            <h3>⚙️ 模式选择</h3>
+            <div class="mode-grid">
+                <button class="mode-btn" onclick="setMode('1', this)">🎮 1.蓝牙遥控</button>
+                <button class="mode-btn" onclick="setMode('2', this)">🛤️ 2.红外循迹</button>
+                <button class="mode-btn" onclick="setMode('3', this)">🚧 3.红外避障</button>
+                <button class="mode-btn" onclick="setMode('4', this)">🐕 4.智能跟随</button>
+                <button class="mode-btn" style="grid-column: span 2; background-color: #dc3545;" onclick="setMode('0', this)">🛑 0.停止待机</button>
+            </div>
+
+            <!-- 新增：遥控辅助避障开关 -->
+            <button id="assistBtn" class="assist-btn on" onclick="toggleAssist()">
+                <span>🛡️ 遥控辅助避障</span>
+                <span id="assistState" class="toggle-icon">已开启 (默认)</span>
+            </button>
+        </div>
+
+        <!-- 右侧：方向控制 -->
+        <div class="panel">
+            <h3>🕹️ 方向控制 (仅遥控模式)</h3>
+            <div class="control-pad">
+                <div class="empty"></div>
+                <!-- 前进 ONA -->
+                <button class="dir-btn" onmousedown="startMove('ONA')" onmouseup="stopMove()" ontouchstart="startMove('ONA')" ontouchend="stopMove()">⬆️</button>
+                <div class="empty"></div>
+
+                <!-- 左转 ONC -->
+                <button class="dir-btn" onmousedown="startMove('ONC')" onmouseup="stopMove()" ontouchstart="startMove('ONC')" ontouchend="stopMove()">⬅️</button>
+                
+                <!-- 停止 ONE -->
+                <button class="dir-btn stop-btn" onclick="sendCommand('ONE')">⏹️</button>
+                
+                <!-- 右转 OND -->
+                <button class="dir-btn" onmousedown="startMove('OND')" onmouseup="stopMove()" ontouchstart="startMove('OND')" ontouchend="stopMove()">➡️</button>
+
+                <div class="empty"></div>
+                <!-- 后退 ONB -->
+                <button class="dir-btn" onmousedown="startMove('ONB')" onmouseup="stopMove()" ontouchstart="startMove('ONB')" ontouchend="stopMove()">⬇️</button>
+                <div class="empty"></div>
+            </div>
+            <p style="color: #999; font-size: 12px; margin-top: 10px;">当前速度设定: 90</p>
+        </div>
+    </div>
+
+    <script>
+        let port;
+        let writer;
+        
+        // 默认辅助避障是开启的 (main.c 中 remote_assist_enabled = 1)
+        let isAssistOn = true; 
+
+        // 1. 连接串口
+        async function connectSerial() {
+            if (!("serial" in navigator)) {
+                alert("请使用 Chrome 或 Edge 浏览器。");
+                return;
+            }
+            try {
+                port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 9600 });
+                const textEncoder = new TextEncoderStream();
+                const writableStreamClosed = textEncoder.readable.pipeTo(port.writable);
+                writer = textEncoder.writable.getWriter();
+                
+                document.getElementById("statusText").innerText = "已连接 ✅";
+                document.getElementById("statusText").className = "connected";
+                document.getElementById("connectBtn").disabled = true;
+                document.getElementById("connectBtn").innerText = "蓝牙已连接";
+            } catch (err) {
+                console.error("连接失败:", err);
+            }
+        }
+
+        // 2. 发送指令
+        async function sendCommand(cmd) {
+            if (!writer) return;
+            try {
+                await writer.write(cmd);
+                console.log("发送:", cmd);
+            } catch (err) {
+                console.error("发送失败:", err);
+            }
+        }
+
+        // 3. 模式切换 UI
+        function setMode(modeChar, btn) {
+            sendCommand(modeChar);
+            document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+            if(btn) btn.classList.add('active');
+        }
+
+        // 4. 方向控制
+        function startMove(cmd) { sendCommand(cmd); }
+        function stopMove() { sendCommand("ONE"); }
+
+        // 5. 新增：辅助避障开关控制
+        function toggleAssist() {
+            // 发送指令 'ONF' 触发 STM32 内部的反转逻辑
+            sendCommand("ONF");
+            
+            // 更新网页上的 UI 状态
+            isAssistOn = !isAssistOn;
+            const btn = document.getElementById("assistBtn");
+            const txt = document.getElementById("assistState");
+            
+            if (isAssistOn) {
+                btn.classList.add("on");
+                txt.innerText = "已开启";
+            } else {
+                btn.classList.remove("on");
+                txt.innerText = "已关闭";
+            }
+        }
+    </script>
+</body>
+</html>
